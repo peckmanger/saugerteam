@@ -67,6 +67,7 @@ hr.sep{border:0;border-top:1px solid var(--line);margin:14px 0}
 .btn.ghost{border-color:transparent;background:transparent;color:var(--muted)}
 .btn.danger{color:var(--urgent)}
 .btn.block{width:100%}
+.btn.small{padding:7px 12px;font-size:13.5px;border-radius:10px;flex:none}
 .btn:disabled{opacity:.45;cursor:default}
 .iconbtn{width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--card);display:grid;place-items:center}
 .iconbtn svg{width:18px;height:18px}
@@ -202,6 +203,10 @@ nav.tabs a.on::before{content:"";position:absolute;top:0;width:28px;height:3px;b
 .sheet h3{margin:0 0 4px;font-size:20px;letter-spacing:-.01em}
 @keyframes up{from{transform:translateY(30px);opacity:.4}}
 @keyframes fade{from{opacity:0}}
+.updatebar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--tabbar-h) + 14px + env(safe-area-inset-bottom));z-index:55;width:min(560px,calc(100% - 24px));background:var(--text);color:var(--bg);border-radius:16px;padding:10px 10px 10px 16px;display:flex;align-items:center;gap:12px;box-shadow:0 10px 30px rgba(0,0,0,.2);animation:up .25s}
+.updatebar span{flex:1;font-size:14px;line-height:1.35}
+.updatebar span b{display:block;font-weight:650}
+.updatebar .btn{flex:none}
 .toast{position:fixed;left:50%;bottom:calc(var(--tabbar-h) + 18px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;z-index:60;box-shadow:0 8px 24px rgba(0,0,0,.18);animation:up .2s;max-width:90vw}
 .empty{text-align:center;padding:32px 16px;color:var(--muted)}
 .empty .ico{width:52px;height:52px;border-radius:16px;background:var(--accent-weak);display:grid;place-items:center;margin:0 auto 12px}
@@ -243,6 +248,7 @@ nav.tabs a.on::before{content:"";position:absolute;top:0;width:28px;height:3px;b
 // ═══════════════════════════════════════════════════════════════
 const CFG = Object.assign({ supabaseUrl:"", supabaseKey:"", title:"Saugerteam",
   weekdayWindow:"9–15 Uhr", weekendWindow:"8–10 Uhr", summerMonths:[4,5,6,7,8,9], vapidPublicKey:"" }, window.APP_CONFIG || {});
+const APP_VERSION = '2026-12-01.1';   // bei jeder neuen Version erhöhen
 const DEMO = !CFG.supabaseUrl || !CFG.supabaseKey;
 document.getElementById('appTitle').textContent = CFG.title;
 document.title = CFG.title;
@@ -389,6 +395,16 @@ class LocalStore {
   async adminSaveSectors(pin, list){ this.chk(pin); this.db.sectors = list.map((x,i)=>({...x, sort:i+1})); this.save(); }
   async adminSetPin(pin, newPin){ this.chk(pin); this.db.pin = newPin; this.save(); }
   async rpc(){ throw new Error('Im Demo-Modus nicht verfügbar'); }
+  async slotUpdate(month, day, member, op){
+    const m = this.db.months.find(x=>x.month===month); if (!m || !m.plan) throw new Error('Plan ist nicht festgelegt');
+    const s = m.plan.sessions.find(x=>x.day===day); if (!s) throw new Error('Termin nicht gefunden');
+    s.cancelled = s.cancelled || [];
+    if (op==='cancel'){ if (!s.people.includes(member)) throw new Error('Du bist hier nicht eingeteilt'); if (!s.cancelled.includes(member)) s.cancelled.push(member); }
+    if (op==='undo'){ s.cancelled = s.cancelled.filter(x=>x!==member); }
+    if (op==='join'){ if (!s.cancelled.length) throw new Error('Hier fehlt niemand mehr'); if (s.people.includes(member)) throw new Error('Du bist schon eingeteilt');
+      const c = s.cancelled.shift(); s.people = s.people.map(x=>x===c?member:x); }
+    this.save();
+  }
   async resetDemo(){ this.db = this.seed(); this.save(); }
 }
 
@@ -422,6 +438,7 @@ class SupaStore {
   async deleteSession(id){ this.ok(await this.sb.from('sessions').delete().eq('id', id)); }
   rpc(fn, args){ return this.sb.rpc(fn, args).then(r => this.ok(r)); }
   adminCheck(pin){ return this.rpc('admin_check', {p_pin:pin}); }
+  slotUpdate(month, day, member, op){ return this.rpc('slot_update', {p_month:month, p_day:day, p_member:member, p_op:op}); }
   adminSaveMonth(pin, month, days, target){ return this.rpc('admin_save_month', {p_pin:pin, p_month:month, p_days:days, p_target:target}); }
   adminDeleteMonth(pin, month){ return this.rpc('admin_delete_month', {p_pin:pin, p_month:month}); }
   adminSavePlan(pin, month, plan){ return this.rpc('admin_save_plan', {p_pin:pin, p_month:month, p_plan:plan}); }
@@ -492,6 +509,7 @@ function computePlan(monthK){
   }
   return { sessions: best ? best.sessions : [], target };
 }
+const activePeople = s => s.people.filter(p => !(s.cancelled||[]).includes(p));
 function currentPlan(monthK){
   const mo = getMonth(monthK); if (!mo) return null;
   if (mo.plan && mo.plan.sessions) return { sessions: mo.plan.sessions, locked:true, target:mo.target };
@@ -594,13 +612,14 @@ function viewTermine(){
   const av = availMap(k); const plan = currentPlan(k);
   const planned = new Set(plan.sessions.map(s=>s.day));
   const mine = new Set(S.data.availability.filter(a=>a.month===k && a.member===S.me).map(a=>a.day));
-  const today = todayYmd();
+  const today = todayYmd(); const locked = plan.locked;
   h += `<div class="card">
-    <div class="small muted" style="margin-bottom:12px">${S.me ? `Tippe alle Tage an, an denen <b style="color:var(--text)">du</b> kannst.` : 'Wähle oben rechts zuerst deinen Namen.'}</div>
+    <div class="small muted" style="margin-bottom:12px">${locked ? `🔒 <b style="color:var(--text)">Der Plan ist festgelegt.</b> Tage können nicht mehr geändert werden – falls du nicht kannst, sag unten deinen Termin ab.` : S.me ? `Tippe alle Tage an, an denen <b style="color:var(--text)">du</b> kannst.` : 'Wähle oben rechts zuerst deinen Namen.'}</div>
     ${calendar(k, (s,d) => {
       const open = av[s] !== undefined; const n = open ? av[s].length : 0;
       if (!open) return `<div class="day off ${s===today?'today':''}"><span class="num">${d}</span></div>`;
       const cls = ['day','open', isWeekend(s)?'we':'', mine.has(s)?'sel':'', planned.has(s)?'planned':'', s===today?'today':''].join(' ');
+      if (locked) return `<div class="${cls}" style="cursor:default"><span class="num">${d}</span><span class="dots">${'<i></i>'.repeat(Math.min(n,4))}</span></div>`;
       return `<button class="${cls}" data-action="toggle-day" data-day="${s}" aria-pressed="${mine.has(s)}"><span class="num">${d}</span>
         <span class="dots">${'<i></i>'.repeat(Math.min(n,4))}</span></button>`;
     })}
@@ -612,26 +631,32 @@ function viewTermine(){
       <input type="text" id="noteInput" value="${esc(note)}" placeholder="z. B. lieber früh morgens, ab dem 10. erst"></label></div>`;
   }
   // Plan
-  const loads = {}; plan.sessions.forEach(s=>s.people.forEach(p=>loads[p]=(loads[p]||0)+1));
+  const loads = {}; plan.sessions.forEach(s=>activePeople(s).forEach(p=>loads[p]=(loads[p]||0)+1));
   h += `<h2>Plan ${plan.locked ? '<span class="pill ok plain" style="margin-left:6px;text-transform:none;letter-spacing:0">festgelegt</span>' : '<span class="pill unknown plain" style="margin-left:6px;text-transform:none;letter-spacing:0">automatisch</span>'}</h2>`;
   h += '<div class="card">';
+  if (locked && plan.sessions.length) h += `<button class="btn block" style="margin-bottom:6px" data-action="share-plan">📤 Plan teilen</button>`;
   if (!plan.sessions.length) h += `<div class="muted small">Sobald an einem Tag zwei Leute können, erscheint hier automatisch ein Team.</div>`;
   for (const s of plan.sessions){
-    const {d,m} = parseYmd(s.day); const gone = s.people.filter(p => !(av[s.day]||[]).includes(p));
-    h += `<div class="slot"><div class="datebox"><b>${d}</b><span>${DOW_SHORT[dow(s.day)]}</span></div>
-      <div class="grow"><div class="who">${s.people.map(p=>p===S.me?`<span class="me-hl">${esc(p)}</span>`:esc(p)).join(' &amp; ')}</div>
+    const {d} = parseYmd(s.day); const canc = s.cancelled || []; const past = s.day < today;
+    const name = p => { const c = canc.includes(p); const t = p===S.me ? `<span class="me-hl">${esc(p)}</span>` : esc(p); return c ? `<s style="opacity:.45">${t}</s>` : t; };
+    let btn = '';
+    if (locked && S.me && !past){
+      if (s.people.includes(S.me) && !canc.includes(S.me)) btn = `<button class="btn small" data-action="slot" data-op="cancel" data-day="${s.day}">Absagen</button>`;
+      else if (canc.includes(S.me)) btn = `<button class="btn small" data-action="slot" data-op="undo" data-day="${s.day}">Doch dabei</button>`;
+      else if (canc.length && activeMembers().includes(S.me)) btn = `<button class="btn small primary" data-action="slot" data-op="join" data-day="${s.day}">Einspringen</button>`;
+    }
+    h += `<div class="slot"><div class="datebox" ${canc.length?'style="background:rgba(229,72,77,.12);color:#C8343A"':''}><b>${d}</b><span>${DOW_SHORT[dow(s.day)]}</span></div>
+      <div class="grow"><div class="who">${s.people.map(name).join(' &amp; ')}</div>
       <div class="small muted">${fmtDay(s.day)} · ${windowFor(s.day)}</div>
-      ${plan.locked && gone.length ? `<div class="small" style="color:var(--urgent)">${gone.map(esc).join(', ')} hat inzwischen abgesagt</div>`:''}</div></div>`;
+      ${canc.length ? `<div class="small" style="color:var(--urgent)">${canc.map(esc).join(' & ')} ${canc.length>1?'haben':'hat'} abgesagt – Ersatz gesucht</div>`:''}</div>${btn}</div>`;
   }
   h += '</div>';
   // Hinweise
   const hints = [];
   const covered = new Set(plan.sessions.map(s=>s.day));
-  const lonely = Object.keys(av).sort().filter(d => av[d].length===1 && !covered.has(d));
-  if (lonely.length) hints.push(`Fast geschafft – hier fehlt nur eine zweite Person: ${lonely.slice(0,5).map(d=>`<b>${fmtDay(d)}</b> (${esc(av[d][0])})`).join(', ')}`);
   const said = new Set(S.data.availability.filter(a=>a.month===k).map(a=>a.member));
   const silent = activeMembers().filter(n=>!said.has(n));
-  if (silent.length) hints.push(`Noch keine Angaben von: <b>${silent.map(esc).join(', ')}</b>`);
+  if (silent.length && !locked) hints.push(`Noch keine Angaben von: <b>${silent.map(esc).join(', ')}</b>`);
   const notesHere = S.data.notes.filter(n=>n.month===k && n.note);
   if (notesHere.length) hints.push(notesHere.map(n=>`<b>${esc(n.member)}:</b> ${esc(n.note)}`).join('<br>'));
   h += hints.map(x=>`<div class="hint"><span>${x}</span></div>`).join('');
@@ -671,7 +696,7 @@ function newLogForm(day = todayYmd()){
 function prefillFromPlan(f){
   const mk = f.day.slice(0,7); const mo = getMonth(mk); if (!mo) return;
   const s = currentPlan(mk).sessions.find(x=>x.day===f.day);
-  if (s){ const [a,b] = s.people; if (S.me===b){ f.person1=b; f.person2=a; } else { f.person1=a; f.person2=b; } }
+  if (s){ const [a,b] = activePeople(s); if (S.me===b){ f.person1=b; f.person2=a; } else { f.person1=a; f.person2=b; } }
 }
 function viewEinsatz(){
   if (!S.log) S.log = newLogForm();
@@ -735,6 +760,24 @@ function viewStatistik(){
   return h;
 }
 
+function planCard(){
+  const cur = monthKey(new Date().getFullYear(), new Date().getMonth()+1);
+  const ms = S.data.months.filter(m => m.month >= cur).sort((a,b)=>a.month<b.month?-1:1);
+  let h = `<div class="card"><b style="font-size:16px">Plan festlegen</b>
+    <div class="small muted" style="margin:2px 0 8px">Friert die Zweierteams ein. Danach kann niemand mehr Tage ändern – nur noch absagen oder einspringen. Erinnerungen am Vorabend gibt es nur für festgelegte Pläne.</div>`;
+  if (!ms.length) return h + `<div class="small muted">Noch keine Termine freigegeben.</div></div>`;
+  for (const m of ms){
+    const p = currentPlan(m.month); const n = p.sessions.length;
+    const canc = m.plan ? p.sessions.reduce((a,s)=>a+(s.cancelled||[]).length,0) : 0;
+    h += `<div class="row between" style="padding:12px 0;border-bottom:1px solid var(--line)"><div class="grow"><b>${monthLabel(m.month)}</b>
+      <div class="small muted">${m.plan ? `🔒 festgelegt${m.plan.lockedAt?` am ${fmtDate(m.plan.lockedAt.slice(0,10))}`:''} · ${n} Termine${canc?` · <span style="color:var(--urgent)">${canc} Absage(n)</span>`:''}` : `automatisch · aktuell ${n} Termine`}</div></div>
+      ${m.plan ? `<div class="row" style="gap:6px">${PUSH_ADMIN()?`<button class="btn small" data-action="adm-notify-assigned" data-k="${m.month}" title="Eingeteilte nochmal benachrichtigen">🔔</button>`:''}<button class="btn small" data-action="adm-unlock-plan" data-k="${m.month}">Lösen</button></div>`
+               : `<button class="btn small primary" data-action="adm-lock-plan" data-k="${m.month}" ${n?'':'disabled'}>Festlegen</button>`}</div>`;
+  }
+  if (PUSH_ADMIN()) h += `<label class="check small" style="margin-top:12px"><input type="checkbox" id="admNotifyAssigned" ${S.admin.notifyAssigned!==false?'checked':''}> Beim Festlegen alle Eingeteilten benachrichtigen („Du bist eingeteilt …“)</label>`;
+  return h + `</div>`;
+}
+
 function lastCleanedCard(){
   const today = todayYmd(); const lastBy = {};
   for (const s of S.data.sessions) if (s.day <= today) for (const p of [s.person1, s.person2]) if (p && (!lastBy[p] || s.day > lastBy[p])) lastBy[p] = s.day;
@@ -783,11 +826,8 @@ function viewEinstellungen(){
     <label class="field" style="margin-top:14px"><span>Ziel: Einsätze pro Person im Monat</span><input type="number" id="admTarget" min="1" max="10" value="${A.target}"></label>
     <div class="row"><button class="btn primary grow" data-action="adm-save" ${A.days.size?'':'disabled'}>${existing?'Aktualisieren':'Freigeben'}</button>
     ${existing?`<button class="btn danger" data-action="adm-delete">Monat löschen</button>`:''}</div>
-    ${existing ? `<hr class="sep"><div class="row between"><div><b>Plan ${existing.plan?'ist festgelegt':'festlegen'}</b><div class="small muted">${existing.plan?'Ändert sich nicht mehr, wenn jemand nachträglich Tage ändert.':'Friert den aktuellen automatischen Vorschlag ein.'}</div></div>
-      <button class="btn" data-action="${existing.plan?'adm-unlock-plan':'adm-lock-plan'}">${existing.plan?'Lösen':'Festlegen'}</button></div>
-      ${PUSH_ADMIN() && !existing.plan ? `<label class="check small" style="margin-top:10px"><input type="checkbox" id="admNotifyAssigned" ${A.notifyAssigned!==false?'checked':''}> Eingeteilte benachrichtigen („Du bist eingeteilt …“)</label>`:''}
-      ${PUSH_ADMIN() && existing.plan ? `<button class="btn ghost small" style="padding:6px 0;margin-top:6px;color:var(--accent-strong)" data-action="adm-notify-assigned">Eingeteilte nochmal benachrichtigen</button>`:''}`:''}
   </div>`;
+  h += planCard();
   // ── Team
   h += `<div class="card"><b style="font-size:16px">Team</b><div class="small muted" style="margin:2px 0 12px">Inaktive bleiben in der Statistik, bekommen aber keine Termine.</div>
     ${S.data.members.map((m,i)=>`<div class="row between" style="padding:8px 0;border-bottom:1px solid var(--line)"><span style="font-weight:550;${m.active===false?'opacity:.5':''}">${esc(m.name)}</span>
@@ -804,6 +844,7 @@ function viewEinstellungen(){
     <div class="row" style="margin-top:12px"><input type="password" id="newPin" inputmode="numeric" placeholder="Neue PIN"><button class="btn" data-action="set-pin">PIN ändern</button></div>
     <div class="row" style="margin-top:10px"><button class="btn grow" data-action="export">Protokoll als CSV</button><button class="btn ghost" data-action="lock">Sperren</button></div>
     ${DEMO?`<button class="btn ghost danger block" style="margin-top:8px" data-action="reset-demo">Demo-Daten zurücksetzen</button>`:''}</div>`;
+  h += `<div class="tiny muted" style="text-align:center;margin-top:18px">Version ${APP_VERSION}</div>`;
   return h;
 }
 
@@ -967,8 +1008,12 @@ document.addEventListener('click', async e => {
     case 'month': S.month = addMonths(S.month, +el.dataset.d); render(); break;
     case 'goto-month': S.month = el.dataset.k; render(); break;
     case 'year': S.statYear += +el.dataset.d; render(); break;
+    case 'share-plan': await openShareSheet(S.month); break;
+    case 'share-file': shareFile(); break;
+    case 'save-file': saveFile(); break;
     case 'toggle-day': {
       if (!S.me) return pickMe();
+      if (getMonth(S.month)?.plan) return toast('Plan ist festgelegt');
       const day = el.dataset.day; const on = !S.data.availability.some(x=>x.member===S.me && x.day===day);
       if (on) S.data.availability.push({month:S.month, member:S.me, day}); else S.data.availability = S.data.availability.filter(x=>!(x.member===S.me && x.day===day));
       render(); await guard(()=>S.store.setAvailability(S.month, S.me, day, on)); break;
@@ -1000,15 +1045,22 @@ document.addEventListener('click', async e => {
       if (ok && notify) { try { const r = await callNotify({type:'new_dates', month:A.month, pin:S.pin}); toast(`Freigegeben · ${r.sent} Gerät(e) benachrichtigt`); } catch(e){ toast('Freigegeben, aber: ' + e.message); } }
       A.notify = null; S.month = A.month; await reload(); break; }
     case 'adm-delete': if (confirm(`${monthLabel(S.admin.month)} inkl. aller Zusagen löschen?`)) { await guard(()=>S.store.adminDeleteMonth(S.pin, S.admin.month), 'Gelöscht'); S.admin.days = null; await reload(); } break;
-    case 'adm-lock-plan': { const p = computePlan(S.admin.month); let ok = false;
-      await guard(async()=>{ await S.store.adminSavePlan(S.pin, S.admin.month, {sessions:p.sessions, lockedAt:new Date().toISOString()}); ok = true; }, 'Plan festgelegt');
-      if (ok && PUSH_ADMIN() && S.admin.notifyAssigned !== false) { try { const r = await callNotify({type:'assigned', month:S.admin.month, pin:S.pin}); toast(`Plan festgelegt · ${r.sent} Gerät(e) benachrichtigt`); } catch(e){ toast('Plan festgelegt, aber: ' + e.message); } }
+    case 'adm-lock-plan': { const k = el.dataset.k; const p = computePlan(k);
+      if (!confirm(`Plan für ${monthLabel(k)} festlegen?\n\n${p.sessions.length} Termine. Danach kann niemand mehr Tage ändern, nur noch absagen oder einspringen.`)) break;
+      let ok = false;
+      await guard(async()=>{ await S.store.adminSavePlan(S.pin, k, {sessions:p.sessions.map(x=>({day:x.day, people:x.people, cancelled:[]})), lockedAt:new Date().toISOString()}); ok = true; }, 'Plan festgelegt');
+      if (ok && PUSH_ADMIN() && S.admin.notifyAssigned !== false) { try { const r = await callNotify({type:'assigned', month:k, pin:S.pin}); toast(`Plan festgelegt · ${r.sent} Gerät(e) benachrichtigt`); } catch(e){ toast('Plan festgelegt, aber: ' + e.message); } }
       await reload(); break; }
-    case 'adm-notify-assigned': try { const r = await callNotify({type:'assigned', month:S.admin.month, pin:S.pin}); toast(`${r.sent} Gerät(e) benachrichtigt`); } catch(e){ toast(e.message); } break;
+    case 'adm-notify-assigned': if (!confirm('Alle Eingeteilten nochmal benachrichtigen?')) break; try { const r = await callNotify({type:'assigned', month:el.dataset.k, pin:S.pin}); toast(`${r.sent} Gerät(e) benachrichtigt`); } catch(e){ toast(e.message); } break;
+    case 'slot': { const op = el.dataset.op, day = el.dataset.day;
+      const q = { cancel:`Deinen Termin am ${fmtDay(day)} absagen?`, undo:`Am ${fmtDay(day)} doch dabei sein?`, join:`Am ${fmtDay(day)} einspringen?` }[op];
+      if (!confirm(q)) break;
+      await guard(()=>S.store.slotUpdate(day.slice(0,7), day, S.me, op), { cancel:'Abgesagt – danke für die Info', undo:'Du bist wieder dabei', join:'Danke fürs Einspringen!' }[op]);
+      await reload(); break; }
     case 'push-enable': await pushEnable(); break;
     case 'push-disable': if (confirm('Benachrichtigungen auf diesem Gerät ausschalten?')) await pushDisable(); break;
     case 'push-test': { S.push.busy = true; render(); try { const r = await callNotify({type:'test', endpoint:S.push.endpoint}); toast(r.sent ? 'Test verschickt – kommt gleich an' : 'Test konnte nicht zugestellt werden'); } catch(e){ toast(e.message); } finally { S.push.busy = false; render(); } break; }
-    case 'adm-unlock-plan': await guard(()=>S.store.adminSavePlan(S.pin, S.admin.month, null), 'Plan wieder automatisch'); await reload(); break;
+    case 'adm-unlock-plan': if (!confirm(`Festlegung für ${monthLabel(el.dataset.k)} lösen? Alle können dann wieder Tage ändern, Absagen gehen verloren.`)) break; await guard(()=>S.store.adminSavePlan(S.pin, el.dataset.k, null), 'Plan wieder automatisch'); await reload(); break;
     case 'add-member': { const n = $('#newMember').value.trim(); if (!n) return; if (S.data.members.some(m=>m.name.toLowerCase()===n.toLowerCase())) return toast('Name existiert schon');
       await guard(()=>S.store.adminSaveMembers(S.pin, [...S.data.members.map(m=>({name:m.name, active:m.active!==false})), {name:n, active:true}]), `${n} hinzugefügt`); await reload(); break; }
     case 'add-sector': S.data.sectors.push({id:'', interval_summer:40, interval_winter:15, sort:99}); render(); break;
@@ -1073,6 +1125,141 @@ function exportCSV(){
 }
 
 // ═══════════════════════════════════════════════════════════════
+//  Plan als Bild teilen
+// ═══════════════════════════════════════════════════════════════
+let shareBlob = null, shareName = '';
+function wrapText(ctx, text, maxW){
+  const words = String(text).split(/\s+/); const lines = []; let line = '';
+  for (const w of words){ const t = line ? line + ' ' + w : w; if (ctx.measureText(t).width > maxW && line){ lines.push(line); line = w; } else line = t; }
+  if (line) lines.push(line); return lines;
+}
+function rrect(ctx, x, y, w, h, r){ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
+function drawPlanImage(monthK){
+  const plan = currentPlan(monthK); const [, mm] = monthK.split('-').map(Number);
+  const F = '"Inter", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+  const W = 540, P = 28, SC = 2, IW = W - 2*P;
+  const C = { bg:'#F6F7F5', card:'#FFFFFF', text:'#16181A', muted:'#6B7177', line:'#E6E8E4', acc:'#50AE2F', accW:'#E6F3E0', accS:'#3F9122', red:'#C8343A', redW:'#FBE4E5' };
+  const loads = {}; plan.sessions.forEach(x=>activePeople(x).forEach(p=>loads[p]=(loads[p]||0)+1));
+  const summary = Object.entries(loads).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).map(([p,n])=>`${p} ${n}×`).join(' · ');
+  const notes = S.data.notes.filter(n=>n.month===monthK && n.note).map(n=>`${n.member}: ${n.note}`);
+  const meas = document.createElement('canvas').getContext('2d');
+  const lay = (font, text, w) => { meas.font = font; return wrapText(meas, text, w); };
+  // Höhe berechnen
+  const rowH = s => (s.cancelled||[]).length ? 84 : 66;
+  const sumLines = lay(`500 15px ${F}`, summary || '–', IW - 32);
+  const noteLines = notes.flatMap(n => lay(`400 14.5px ${F}`, n, IW - 32).map((l,i)=>({l, first:i===0})));
+  let H = P + 44 + 40 + 24 + 16;
+  H += plan.sessions.reduce((a,s)=>a+rowH(s),0) + 24;
+  H += 20 + 28 + sumLines.length*21 + 22;
+  if (noteLines.length) H += 20 + 28 + noteLines.length*20 + 22;
+  H += 40;
+  const cv = document.createElement('canvas'); cv.width = W*SC; cv.height = H*SC;
+  const ctx = cv.getContext('2d'); ctx.scale(SC, SC); ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = C.bg; ctx.fillRect(0,0,W,H);
+  let y = P;
+  // Kopf
+  ctx.fillStyle = C.acc; rrect(ctx, P, y, 34, 34, 10); ctx.fill();
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.6; ctx.lineCap = ctx.lineJoin = 'round'; ctx.beginPath();
+  [[7,21],[7,16],[10,12],[8,8],[11,3],[17,3],[17,9],[15,13],[17,17],[17,21]].forEach(([a,b],i)=>{ const X = P+5+a*1.0, Y = y+5+b*1.0; i?ctx.lineTo(X,Y):ctx.moveTo(X,Y); }); ctx.stroke();
+  ctx.fillStyle = C.text; ctx.font = `700 19px ${F}`; ctx.fillText(CFG.title, P+46, y+23);
+  y += 44 + 32;
+  ctx.font = `750 30px ${F}`; ctx.fillText(`Saugplan ${monthLabel(monthK)}`, P, y);
+  y += 24; ctx.fillStyle = C.muted; ctx.font = `400 14px ${F}`;
+  ctx.fillText(`Mo–Fr ${CFG.weekdayWindow} · Sa/So ${CFG.weekendWindow}`, P, y);
+  y += 16;
+  // Termine
+  const cardH = plan.sessions.reduce((a,s)=>a+rowH(s),0) + 12;
+  ctx.fillStyle = C.card; rrect(ctx, P, y, IW, cardH, 16); ctx.fill(); ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.stroke();
+  let ry = y + 6;
+  plan.sessions.forEach((s, i) => {
+    const h = rowH(s); const canc = s.cancelled || []; const {d} = parseYmd(s.day);
+    if (i) { ctx.strokeStyle = C.line; ctx.beginPath(); ctx.moveTo(P+16, ry); ctx.lineTo(P+IW-16, ry); ctx.stroke(); }
+    const bx = P+16, by = ry + (h-50)/2;
+    ctx.fillStyle = canc.length ? C.redW : C.accW; rrect(ctx, bx, by, 46, 50, 11); ctx.fill();
+    ctx.fillStyle = canc.length ? C.red : C.accS; ctx.textAlign = 'center';
+    ctx.font = `750 19px ${F}`; ctx.fillText(String(d), bx+23, by+25);
+    ctx.font = `650 10.5px ${F}`; ctx.fillText(DOW_SHORT[dow(s.day)].toUpperCase(), bx+23, by+41);
+    ctx.textAlign = 'left';
+    let tx = bx + 62; const ty = ry + (canc.length ? 28 : 30);
+    ctx.font = `650 16.5px ${F}`;
+    s.people.forEach((p, j) => {
+      if (j){ ctx.fillStyle = C.text; ctx.fillText(' & ', tx, ty); tx += ctx.measureText(' & ').width; }
+      const w = ctx.measureText(p).width; const c = canc.includes(p);
+      ctx.fillStyle = c ? '#A3A8AD' : C.text; ctx.fillText(p, tx, ty);
+      if (c){ ctx.strokeStyle = '#A3A8AD'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(tx, ty-6); ctx.lineTo(tx+w, ty-6); ctx.stroke(); }
+      tx += w;
+    });
+    ctx.fillStyle = C.muted; ctx.font = `400 13.5px ${F}`; ctx.fillText(`${fmtDay(s.day)} · ${windowFor(s.day)}`, bx+62, ty+20);
+    if (canc.length){ ctx.fillStyle = C.red; ctx.font = `550 13px ${F}`; ctx.fillText(`${canc.join(' & ')} ${canc.length>1?'haben':'hat'} abgesagt – Ersatz gesucht`, bx+62, ty+39); }
+    ry += h;
+  });
+  y += cardH + 24;
+  // Wer ist wie oft dran
+  const box = (title, lines, lh, font, extra) => {
+    const bh = 28 + lines.length*lh + 18;
+    ctx.fillStyle = C.card; rrect(ctx, P, y, IW, bh, 16); ctx.fill(); ctx.strokeStyle = C.line; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = C.muted; ctx.font = `650 11.5px ${F}`; ctx.fillText(title.toUpperCase(), P+16, y+24);
+    let ly = y + 28 + lh - 4;
+    lines.forEach(L => { extra(L, ly); ly += lh; });
+    y += bh + 20;
+  };
+  box(`Wer ist wie oft dran (${plan.sessions.length} Termine)`, sumLines, 21, '', (L, ly) => { ctx.fillStyle = C.text; ctx.font = `500 15px ${F}`; ctx.fillText(L, P+16, ly); });
+  if (noteLines.length) box('Anmerkungen', noteLines, 20, '', (L, ly) => {
+    ctx.font = `400 14.5px ${F}`; ctx.fillStyle = C.text;
+    const m = L.first && L.l.match(/^([^:]+:)(.*)$/);
+    if (m){ ctx.font = `650 14.5px ${F}`; ctx.fillText(m[1], P+16, ly); const w = ctx.measureText(m[1]).width; ctx.font = `400 14.5px ${F}`; ctx.fillText(m[2], P+16+w, ly); }
+    else ctx.fillText(L.l, P+16, ly);
+  });
+  ctx.fillStyle = '#A3A8AD'; ctx.font = `400 12px ${F}`;
+  const url = /^https?:/.test(location.protocol) ? location.host + location.pathname.replace(/index\.html$/,'') : '';
+  ctx.fillText(url ? `Tage absagen oder einspringen: ${url}` : '', P, H - 22);
+  return new Promise(res => cv.toBlob(res, 'image/png'));
+}
+async function openShareSheet(monthK){
+  const blob = await drawPlanImage(monthK); shareBlob = blob; shareName = `Saugplan-${monthK}.png`;
+  const url = URL.createObjectURL(blob);
+  const canShare = navigator.canShare && navigator.canShare({ files:[new File([blob], shareName, {type:'image/png'})] });
+  sheet(`<h3>Plan teilen</h3><div class="small muted" style="margin-bottom:12px">Als Bild, z. B. für die WhatsApp-Gruppe.</div>
+    <img src="${url}" alt="Saugplan ${monthLabel(monthK)}" style="width:100%;border-radius:14px;border:1px solid var(--line);display:block">
+    <div class="row" style="margin-top:14px">${canShare ? `<button class="btn primary grow" data-action="share-file">Teilen</button>` : ''}<button class="btn ${canShare?'':'primary '}grow" data-action="save-file">Bild speichern</button></div>`);
+}
+async function shareFile(){
+  try { await navigator.share({ files:[new File([shareBlob], shareName, {type:'image/png'})], title:'Saugplan' }); }
+  catch(e){ if (e.name !== 'AbortError') saveFile(); }
+}
+function saveFile(){
+  const a = document.createElement('a'); a.href = URL.createObjectURL(shareBlob); a.download = shareName; document.body.appendChild(a); a.click(); a.remove();
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  Updates: neue Version erkennen und per Knopf laden
+// ═══════════════════════════════════════════════════════════════
+let newVersion = null;
+async function checkForUpdate(){
+  if (!/^https?:/.test(location.protocol) || newVersion) return;
+  try {
+    const r = await fetch('index.html?check=' + Date.now(), { cache:'no-store' });
+    const m = (await r.text()).match(/const APP_VERSION = '([^']+)'/);
+    if (m && m[1] !== APP_VERSION) { newVersion = m[1]; showUpdateBar(); }
+  } catch {}
+}
+function showUpdateBar(){
+  if (document.querySelector('.updatebar')) return;
+  const d = document.createElement('div'); d.className = 'updatebar';
+  d.innerHTML = `<span><b>Neue Version verfügbar</b>Kurz aktualisieren – deine Daten bleiben erhalten.</span><button class="btn primary" id="updateBtn">Aktualisieren</button>`;
+  document.body.appendChild(d);
+  d.querySelector('#updateBtn').onclick = applyUpdate;
+}
+async function applyUpdate(){
+  const b = document.getElementById('updateBtn'); if (b){ b.disabled = true; b.textContent = 'Lädt …'; }
+  try { if (window.caches) for (const k of await caches.keys()) await caches.delete(k); } catch {}
+  try { const reg = await swReg; if (reg) await reg.update(); } catch {}
+  location.replace(location.pathname + '?v=' + encodeURIComponent(newVersion || Date.now()) + location.hash);
+}
+setInterval(checkForUpdate, 30 * 60 * 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkForUpdate(); });
+
+// ═══════════════════════════════════════════════════════════════
 //  Start
 // ═══════════════════════════════════════════════════════════════
 function route(){ const h = location.hash.slice(1); S.tab = TABS.some(t=>t[0]===h) ? h : 'termine'; render(); window.scrollTo(0,0); }
@@ -1089,6 +1276,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) soft
   } catch(e){ S.error = 'Supabase-Bibliothek konnte nicht geladen werden: ' + e.message; render(); return; }
   await reload();
   await pushInit().catch(()=>{ S.push.state = 'off'; }); scheduleRender();
+  setTimeout(checkForUpdate, 2000);
+  if (location.search.includes('v=')) history.replaceState(null, '', location.pathname + location.hash);
 })();
 </script>
 </body>
