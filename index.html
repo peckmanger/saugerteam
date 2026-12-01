@@ -227,6 +227,36 @@ nav.tabs a.on::before{content:"";position:absolute;top:0;width:28px;height:3px;b
 .switch:checked{background:var(--accent)}
 .switch:checked::after{transform:translateX(20px)}
 .switch:disabled{opacity:.5}
+details.adm{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);margin-top:12px;overflow:hidden}
+details.adm > summary{list-style:none;display:flex;align-items:center;gap:14px;padding:16px;cursor:pointer;user-select:none}
+details.adm > summary::-webkit-details-marker{display:none}
+details.adm > summary .ai{width:38px;height:38px;border-radius:11px;background:var(--accent-weak);display:grid;place-items:center;flex:none;font-size:18px}
+details.adm > summary .at{flex:1;min-width:0}
+details.adm > summary .at b{display:block;font-size:16px;font-weight:650}
+details.adm > summary .at span{display:block;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+details.adm > summary::after{content:"";width:8px;height:8px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg);transition:.2s;margin-right:6px;flex:none}
+details.adm[open] > summary::after{transform:rotate(-135deg)}
+details.adm[open] > summary{border-bottom:1px solid var(--line)}
+details.adm > .body{padding:16px}
+.subhead{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:650;margin:18px 0 10px}
+.subhead:first-child{margin-top:0}
+.prow{padding:12px 0;border-bottom:1px solid var(--line)}
+.prow:last-child{border-bottom:0}
+.prow.off .ptitle{opacity:.5}
+.ptitle{display:flex;align-items:center;gap:10px}
+.ptitle b{font-weight:650}
+.tag{font-size:11px;font-weight:650;border-radius:6px;padding:2px 7px;background:var(--chip);color:var(--muted)}
+.tag.man{background:rgba(227,160,8,.15);color:#A87400}
+.pchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.pchips .chip{padding:5px 11px;font-size:13.5px}
+.pchips .chip.on::before{content:"✓ "}
+.monthchips{display:flex;gap:8px;overflow-x:auto;padding-bottom:2px;margin-bottom:12px}
+.monthchips .chip{flex:none}
+.filebtn{position:relative;overflow:hidden}
+.filebtn input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.radio{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line-strong);border-radius:12px;margin-bottom:8px;cursor:pointer}
+.radio input{margin-top:3px;accent-color:var(--accent)}
+.radio.on{border-color:var(--accent);background:var(--accent-weak)}
 .tablelike .tr{display:grid;grid-template-columns:70px 1fr 1fr 36px;gap:8px;align-items:center;margin-bottom:8px}
 .tablelike .th{font-size:12px;color:var(--muted);font-weight:600}
 .tablelike input{padding:8px 10px}
@@ -248,7 +278,7 @@ nav.tabs a.on::before{content:"";position:absolute;top:0;width:28px;height:3px;b
 // ═══════════════════════════════════════════════════════════════
 const CFG = Object.assign({ supabaseUrl:"", supabaseKey:"", title:"Saugerteam",
   weekdayWindow:"9–15 Uhr", weekendWindow:"8–10 Uhr", summerMonths:[4,5,6,7,8,9], vapidPublicKey:"" }, window.APP_CONFIG || {});
-const APP_VERSION = '2026-12-01.1';   // bei jeder neuen Version erhöhen
+const APP_VERSION = '2026-12-01.2';   // bei jeder neuen Version erhöhen
 const DEMO = !CFG.supabaseUrl || !CFG.supabaseKey;
 document.getElementById('appTitle').textContent = CFG.title;
 document.title = CFG.title;
@@ -395,6 +425,23 @@ class LocalStore {
   async adminSaveSectors(pin, list){ this.chk(pin); this.db.sectors = list.map((x,i)=>({...x, sort:i+1})); this.save(); }
   async adminSetPin(pin, newPin){ this.chk(pin); this.db.pin = newPin; this.save(); }
   async rpc(){ throw new Error('Im Demo-Modus nicht verfügbar'); }
+  async adminSaveDraft(pin, month, draft){ this.chk(pin); const m = this.db.months.find(x=>x.month===month); if (m) m.draft = draft; this.save(); }
+  async adminImport(pin, data, mode){
+    this.chk(pin); const d = this.db; let added = 0;
+    if (mode === 'replace'){ d.members=[]; d.sectors=[]; d.months=[]; d.availability=[]; d.notes=[]; d.sessions=[]; }
+    for (const m of data.members||[]){ const i = d.members.findIndex(x=>x.name===m.name); const v = {name:m.name, sort:m.sort??0, active:m.active!==false}; i>=0 ? d.members[i]=v : d.members.push(v); }
+    for (const x of data.sectors||[]){ const i = d.sectors.findIndex(y=>y.id===x.id); const v = {id:x.id, sort:x.sort??0, interval_summer:x.interval_summer??40, interval_winter:x.interval_winter??15}; i>=0 ? d.sectors[i]=v : d.sectors.push(v); }
+    for (const x of data.months||[]){ const i = d.months.findIndex(y=>y.month===x.month); const v = {month:x.month, days:x.days||[], target:x.target||2, plan:x.plan||null, draft:x.draft||null}; i>=0 ? d.months[i]=v : d.months.push(v); }
+    for (const x of data.availability||[]) if (!d.availability.some(y=>y.member===x.member && y.day===x.day)) d.availability.push({month:x.month, member:x.member, day:x.day});
+    for (const x of data.notes||[]){ d.notes = d.notes.filter(y=>!(y.month===x.month && y.member===x.member)); d.notes.push({month:x.month, member:x.member, note:x.note||''}); }
+    for (const x of data.sessions||[]){
+      if (!x.day || !x.person1) continue;
+      if (d.sessions.some(y=>y.day===x.day && y.person1===x.person1 && (y.person2||'')===(x.person2||''))) continue;
+      d.sessions.push({id:d.nextId++, day:x.day, person1:x.person1, person2:x.person2||'', sectors:x.sectors||[], note:x.note||''}); added++;
+    }
+    d.members.sort((a,b)=>a.sort-b.sort); d.sectors.sort((a,b)=>a.sort-b.sort);
+    this.save(); return { sessions: added };
+  }
   async slotUpdate(month, day, member, op){
     const m = this.db.months.find(x=>x.month===month); if (!m || !m.plan) throw new Error('Plan ist nicht festgelegt');
     const s = m.plan.sessions.find(x=>x.day===day); if (!s) throw new Error('Termin nicht gefunden');
@@ -438,6 +485,8 @@ class SupaStore {
   async deleteSession(id){ this.ok(await this.sb.from('sessions').delete().eq('id', id)); }
   rpc(fn, args){ return this.sb.rpc(fn, args).then(r => this.ok(r)); }
   adminCheck(pin){ return this.rpc('admin_check', {p_pin:pin}); }
+  adminSaveDraft(pin, month, draft){ return this.rpc('admin_save_draft', {p_pin:pin, p_month:month, p_draft:draft}); }
+  adminImport(pin, data, mode){ return this.rpc('admin_import', {p_pin:pin, p_data:data, p_mode:mode}); }
   slotUpdate(month, day, member, op){ return this.rpc('slot_update', {p_month:month, p_day:day, p_member:member, p_op:op}); }
   adminSaveMonth(pin, month, days, target){ return this.rpc('admin_save_month', {p_pin:pin, p_month:month, p_days:days, p_target:target}); }
   adminDeleteMonth(pin, month){ return this.rpc('admin_delete_month', {p_pin:pin, p_month:month}); }
@@ -459,6 +508,7 @@ const S = {
   log: null,              // Formular "Einsatz"
   admin: { month:null, text:'', weekends:true, days:null, target:2, monthTouched:false, parsedInfo:'' },
   pendingRender:false,
+  adminOpen: new Set(JSON.parse(sessionStorage.getItem('saugerteam-open') || '["freigabe"]')), planMonth:null, importData:null,
   push: { state:'unknown', endpoint:null, prefs:{new_dates:true, assigned:true, reminder:true}, busy:false },
 };
 const ls = (k,v) => { try { v==null ? localStorage.removeItem(k) : localStorage.setItem(k,v); } catch {} };
@@ -481,14 +531,19 @@ function availMap(monthK){
 function computePlan(monthK){
   const mo = getMonth(monthK); if (!mo) return null;
   const av = availMap(monthK); const target = Math.max(1, mo.target || 2);
-  const days = Object.keys(av).filter(d => av[d].length >= 2).sort();
+  const ov = (mo.draft && mo.draft.days) || {};
+  // Manuell festgelegte Termine (Orga) zuerst, ausgeschlossene/bearbeitete Tage nicht automatisch planen
+  const fixed = Object.entries(ov).filter(([d,o]) => o && o.include && Array.isArray(o.people) && o.people.length >= 2 && mo.days.includes(d))
+    .map(([d,o]) => ({ day:d, people:o.people.slice(), manual:true }));
+  const baseLoad = {}; fixed.forEach(f => f.people.forEach(p => baseLoad[p] = (baseLoad[p]||0) + 1));
+  const days = Object.keys(av).filter(d => av[d].length >= 2 && !ov[d]).sort();
   const total = {}; for (const d in av) for (const p of av[d]) total[p] = (total[p]||0) + 1;
   const people = Object.keys(total);
   let best = null;
   for (let t=0; t<400; t++){
     const r = rng(t*7919+13); const jit = t ? 1 : 0;
     const order = days.map(d => [d, av[d].length + jit*r()*3]).sort((a,b)=>a[1]-b[1]).map(x=>x[0]);
-    const load = {}; const sess = [];
+    const load = {...baseLoad}; const sess = fixed.map(f=>({...f}));
     for (const d of order){
       const cand = av[d].filter(p => (load[p]||0) < target);
       if (cand.length < 2) continue;
@@ -507,7 +562,7 @@ function computePlan(monthK){
     const score = sess.length*1000 - zero*250 - varc*40 + spread*3;
     if (!best || score > best.score) best = { score, sessions:sess, load };
   }
-  return { sessions: best ? best.sessions : [], target };
+  return { sessions: best ? best.sessions : fixed, target, load: best ? best.load : baseLoad };
 }
 const activePeople = s => s.people.filter(p => !(s.cancelled||[]).includes(p));
 function currentPlan(monthK){
@@ -760,25 +815,79 @@ function viewStatistik(){
   return h;
 }
 
-function planCard(){
+function plannerSection(sec){
   const cur = monthKey(new Date().getFullYear(), new Date().getMonth()+1);
   const ms = S.data.months.filter(m => m.month >= cur).sort((a,b)=>a.month<b.month?-1:1);
-  let h = `<div class="card"><b style="font-size:16px">Plan festlegen</b>
-    <div class="small muted" style="margin:2px 0 8px">Friert die Zweierteams ein. Danach kann niemand mehr Tage ändern – nur noch absagen oder einspringen. Erinnerungen am Vorabend gibt es nur für festgelegte Pläne.</div>`;
-  if (!ms.length) return h + `<div class="small muted">Noch keine Termine freigegeben.</div></div>`;
-  for (const m of ms){
-    const p = currentPlan(m.month); const n = p.sessions.length;
-    const canc = m.plan ? p.sessions.reduce((a,s)=>a+(s.cancelled||[]).length,0) : 0;
-    h += `<div class="row between" style="padding:12px 0;border-bottom:1px solid var(--line)"><div class="grow"><b>${monthLabel(m.month)}</b>
-      <div class="small muted">${m.plan ? `🔒 festgelegt${m.plan.lockedAt?` am ${fmtDate(m.plan.lockedAt.slice(0,10))}`:''} · ${n} Termine${canc?` · <span style="color:var(--urgent)">${canc} Absage(n)</span>`:''}` : `automatisch · aktuell ${n} Termine`}</div></div>
-      ${m.plan ? `<div class="row" style="gap:6px">${PUSH_ADMIN()?`<button class="btn small" data-action="adm-notify-assigned" data-k="${m.month}" title="Eingeteilte nochmal benachrichtigen">🔔</button>`:''}<button class="btn small" data-action="adm-unlock-plan" data-k="${m.month}">Lösen</button></div>`
-               : `<button class="btn small primary" data-action="adm-lock-plan" data-k="${m.month}" ${n?'':'disabled'}>Festlegen</button>`}</div>`;
+  if (!ms.length) return sec('planung', '🧩', 'Planung & Festlegen', 'Noch keine Termine freigegeben', `<div class="small muted">Gib zuerst Termine frei.</div>`);
+  if (!S.planMonth || !ms.some(m=>m.month===S.planMonth)) S.planMonth = (ms.find(m=>!m.plan) || ms[0]).month;
+  const k = S.planMonth; const mo = getMonth(k);
+  const chips = `<div class="monthchips">${ms.map(m=>`<button class="chip ${m.month===k?'on':''}" data-action="plan-month" data-k="${m.month}">${m.plan?'🔒 ':''}${monthLabel(m.month)}</button>`).join('')}</div>`;
+  const subOf = m => { const p = currentPlan(m.month); return `${monthLabel(m.month)}: ${m.plan?'festgelegt':'in Planung'} · ${p.sessions.length} Termine`; };
+  let b = chips;
+  if (mo.plan){
+    const p = currentPlan(k); const canc = p.sessions.reduce((a,s)=>a+(s.cancelled||[]).length,0);
+    b += `<div class="hint" style="margin-top:0"><span>🔒 <b>Festgelegt${mo.plan.lockedAt?` am ${fmtDate(mo.plan.lockedAt.slice(0,10))}`:''}</b> · ${p.sessions.length} Termine${canc?` · <span style="color:var(--urgent)">${canc} Absage(n)</span>`:''}. Absagen und Einspringen läuft jetzt direkt im Plan.</span></div>
+      ${p.sessions.map(s=>`<div class="prow"><div class="ptitle"><b>${fmtDay(s.day)}</b><span class="small muted">${windowFor(s.day)}</span></div>
+        <div class="small" style="margin-top:4px">${s.people.map(x=>(s.cancelled||[]).includes(x)?`<s style="opacity:.5">${esc(x)}</s>`:esc(x)).join(' &amp; ')}</div></div>`).join('')}
+      <div class="row" style="margin-top:14px">${PUSH_ADMIN()?`<button class="btn grow" data-action="adm-notify-assigned" data-k="${k}">🔔 Nochmal benachrichtigen</button>`:''}<button class="btn grow" data-action="adm-unlock-plan" data-k="${k}">Festlegung lösen</button></div>`;
+    return sec('planung', '🧩', 'Planung & Festlegen', subOf(mo), b);
   }
-  if (PUSH_ADMIN()) h += `<label class="check small" style="margin-top:12px"><input type="checkbox" id="admNotifyAssigned" ${S.admin.notifyAssigned!==false?'checked':''}> Beim Festlegen alle Eingeteilten benachrichtigen („Du bist eingeteilt …“)</label>`;
-  return h + `</div>`;
+  const av = availMap(k); const ov = (mo.draft && mo.draft.days) || {};
+  const plan = computePlan(k); const inPlan = Object.fromEntries(plan.sessions.map(s=>[s.day, s]));
+  const load = plan.load || {};
+  const cands = Object.keys(av).filter(d => av[d].length >= 2 || ov[d]).sort();
+  const lonely = Object.keys(av).filter(d => av[d].length === 1).sort();
+  const loadsTxt = Object.entries(load).filter(([,n])=>n).sort((a,b)=>b[1]-a[1]).map(([p2,n])=>`${esc(p2)} ${n}×`).join(' · ');
+  b += `<div class="small muted">Alle Tage mit mindestens zwei Zusagen. <b style="color:var(--text)">Schalter</b> = Termin ja/nein, <b style="color:var(--text)">Namen antippen</b> = wer geht. Was du änderst, ist „manuell“ und bleibt so, der Rest wird automatisch verteilt.</div>
+    <div class="row" style="margin:12px 0 4px;gap:10px"><label class="small muted" style="flex:1">Ziel pro Person im Monat</label><input type="number" id="planTarget" min="1" max="10" value="${mo.target||2}" style="width:76px"></div>`;
+  b += `<div class="subhead">${plan.sessions.length} Termine geplant${loadsTxt?` · ${loadsTxt}`:''}</div>`;
+  if (!cands.length) b += `<div class="small muted">Noch kein Tag mit zwei Zusagen.</div>`;
+  for (const d of cands){
+    const o = ov[d]; const s = inPlan[d]; const on = !!s || (o && o.include);
+    const sel = o && o.include ? o.people : s ? s.people : [];
+    const names = [...new Set([...(av[d]||[]), ...sel])];
+    let note = '';
+    if (o && o.include && sel.length < 2) note = `<div class="small" style="color:var(--urgent);margin-top:6px">Bitte mindestens 2 Personen wählen.</div>`;
+    else if (!on && !o){ const full = (av[d]||[]).filter(x => (load[x]||0) >= plan.target); note = `<div class="small muted" style="margin-top:6px">Nicht eingeplant: ${full.length ? `${full.map(esc).join(', ')} ${full.length>1?'sind':'ist'} schon ${plan.target}× dran` : 'zu wenig freie Personen'}. Mit dem Schalter trotzdem aufnehmen.</div>`; }
+    const gone = sel.filter(x => !(av[d]||[]).includes(x));
+    if (gone.length) note += `<div class="small" style="color:var(--urgent);margin-top:6px">${gone.map(esc).join(', ')} hat den Tag inzwischen abgewählt.</div>`;
+    b += `<div class="prow ${on?'':'off'}"><div class="ptitle">
+        <input type="checkbox" class="switch" data-plan-day="${d}" ${on?'checked':''}>
+        <div class="grow"><b>${fmtDay(d)}</b> <span class="small muted">· ${windowFor(d)} · ${(av[d]||[]).length} Zusagen</span></div>
+        ${o ? `<span class="tag man">manuell</span><button class="iconbtn" style="width:30px;height:30px" data-action="plan-reset" data-day="${d}" title="Zurück auf automatisch">↺</button>` : `<span class="tag">auto</span>`}</div>
+      ${on ? `<div class="pchips">${names.map(x=>`<button class="chip ${sel.includes(x)?'on':''}" data-action="plan-person" data-day="${d}" data-name="${esc(x)}">${esc(x)}${load[x]?` <span style="opacity:.6">${load[x]}×</span>`:''}</button>`).join('')}</div>` : ''}${note}</div>`;
+  }
+  if (lonely.length) b += `<div class="small muted" style="margin-top:12px">Nur eine Zusage: ${lonely.map(d=>`${fmtDay(d)} (${esc(av[d][0])})`).join(', ')}</div>`;
+  if (Object.keys(ov).length) b += `<button class="btn ghost block small" style="margin-top:10px" data-action="plan-reset-all">Alle manuellen Änderungen zurücksetzen</button>`;
+  b += `<div class="subhead">Festlegen</div><div class="small muted" style="margin-bottom:10px">Friert den Plan ein. Danach kann niemand mehr Tage ändern – nur noch absagen oder einspringen. Erinnerungen am Vorabend gibt es nur für festgelegte Pläne.</div>
+    ${PUSH_ADMIN() ? `<label class="check small" style="margin-bottom:12px"><input type="checkbox" id="admNotifyAssigned" ${S.admin.notifyAssigned!==false?'checked':''}> Alle Eingeteilten benachrichtigen („Du bist eingeteilt …“)</label>` : ''}
+    <button class="btn primary block" data-action="adm-lock-plan" data-k="${k}" ${plan.sessions.length?'':'disabled'}>Plan für ${monthLabel(k)} festlegen</button>`;
+  return sec('planung', '🧩', 'Planung & Festlegen', subOf(mo), b);
 }
 
-function lastCleanedCard(){
+function backupBody(){
+  const I = S.importData;
+  let b = `<div class="subhead">Export</div>
+    <div class="small muted" style="margin-bottom:10px"><b style="color:var(--text)">Komplett-Backup (JSON):</b> alles – Team, Bereiche, Monate, Pläne, Zusagen, Anmerkungen, Einsätze. Damit lässt sich alles wiederherstellen. <b style="color:var(--text)">Protokoll (CSV):</b> nur die Einsätze, zum Öffnen in Excel.</div>
+    <div class="row"><button class="btn primary grow" data-action="export-json">⬇︎ Backup (JSON)</button><button class="btn grow" data-action="export">⬇︎ Protokoll (CSV)</button></div>
+    <div class="subhead">Import</div>
+    <div class="small muted" style="margin-bottom:10px">Ein Backup (.json) oder ein Protokoll (.csv, Format wie der Export oder dein altes Excel-Sheet) auswählen. Du siehst vorher, was importiert wird.</div>
+    <label class="btn block filebtn">📂 Datei auswählen<input type="file" id="importFile" accept=".json,.csv,application/json,text/csv"></label>`;
+  if (I){
+    const c = k => (I.data[k]||[]).length;
+    b += `<div class="card" style="margin-top:12px;box-shadow:none;background:var(--chip);border-color:transparent">
+      <b>${esc(I.name)}</b><div class="small muted" style="margin:4px 0 10px">${I.kind==='json'
+        ? `Backup${I.exportedAt?` vom ${fmtDate(I.exportedAt.slice(0,10))}`:''}: ${c('members')} Personen · ${c('sectors')} Bereiche · ${c('months')} Monate · ${c('availability')} Zusagen · ${c('notes')} Anmerkungen · ${c('sessions')} Einsätze`
+        : `${c('sessions')} Einsätze gefunden, davon <b style="color:var(--text)">${I.newCount} neu</b> (bereits vorhandene werden übersprungen)`}</div>
+      ${I.kind==='json' ? `
+        <label class="radio ${I.mode==='merge'?'on':''}"><input type="radio" name="impMode" value="merge" ${I.mode==='merge'?'checked':''}><span><b>Zusammenführen</b> <span class="small muted">(empfohlen)</span><br><span class="small muted">Ergänzt und aktualisiert, löscht nichts. Doppelte Einsätze werden übersprungen.</span></span></label>
+        <label class="radio ${I.mode==='replace'?'on':''}"><input type="radio" name="impMode" value="replace" ${I.mode==='replace'?'checked':''}><span><b>Alles ersetzen</b><br><span class="small muted">Löscht alle aktuellen Daten und spielt das Backup ein.</span></span></label>` : ''}
+      <div class="row" style="margin-top:6px"><button class="btn ghost grow" data-action="import-cancel">Abbrechen</button><button class="btn ${I.mode==='replace'?'danger':'primary'} grow" data-action="import-run" ${I.kind==='csv'&&!I.newCount?'disabled':''}>Importieren</button></div></div>`;
+  }
+  return b;
+}
+
+function lastCleanedBody(){
   const today = todayYmd(); const lastBy = {};
   for (const s of S.data.sessions) if (s.day <= today) for (const p of [s.person1, s.person2]) if (p && (!lastBy[p] || s.day > lastBy[p])) lastBy[p] = s.day;
   const minus = n => { const d = dateOf(today); d.setMonth(d.getMonth() - n); return ymd(d.getFullYear(), d.getMonth()+1, d.getDate()); };
@@ -789,8 +898,7 @@ function lastCleanedCard(){
     return { name:m.name, last, active, level };
   }).sort((a,b) => (b.active - a.active) || ((a.last||'') < (b.last||'') ? -1 : (a.last||'') > (b.last||'') ? 1 : 0));
   const txt = r => r.last ? `${fmtDate(r.last)} · vor ${daysBetween(r.last, today)} Tagen` : 'noch nie';
-  return `<div class="card"><b style="font-size:16px">Zuletzt gesaugt</b>
-    <div class="small muted" style="margin:2px 0 8px">Nur für die Orga sichtbar. <span style="color:#A87400">Orange</span> = über 3 Monate her, <span style="color:var(--urgent)">rot</span> = über 6 Monate.</div>
+  return `<div><div class="small muted" style="margin:0 0 8px">Nur für die Orga sichtbar. <span style="color:#A87400">Orange</span> = über 3 Monate her, <span style="color:var(--urgent)">rot</span> = über 6 Monate.</div>
     ${rows.map(r=>`<div class="row between" style="padding:10px 0;border-bottom:1px solid var(--line);${r.active?'':'opacity:.4'}">
       <span style="font-weight:600">${esc(r.name)}${r.active?'':' <span class="small muted" style="font-weight:400">(inaktiv)</span>'}</span>
       ${r.active ? `<span class="pill ${r.level}">${txt(r)}</span>` : `<span class="small muted">${txt(r)}</span>`}</div>`).join('')}</div>`;
@@ -807,44 +915,60 @@ function viewEinstellungen(){
       <div class="row"><input type="password" id="pinInput" inputmode="numeric" placeholder="PIN"><button class="btn primary" data-action="unlock">Entsperren</button></div></div>`;
     return h;
   }
-  // ── Termin-Optionen
+  // ── Orga-Bereich in aufklappbaren Abschnitten
   const A = S.admin;
   if (!A.month) A.month = addMonths(monthKey(new Date().getFullYear(), new Date().getMonth()+1), 1);
   const existing = getMonth(A.month);
   if (A.days === null) { A.days = existing ? new Set(existing.days) : new Set(); A.target = existing ? existing.target : 2; }
-  const [ay, am] = A.month.split('-').map(Number);
-  h += `<div class="card"><b style="font-size:16px">Termin-Optionen freigeben</b>
-    <div class="small muted" style="margin:2px 0 14px">E-Mail-Text einfügen – Daten werden in fast jedem Format erkannt („1./2./3.“, „1.12.“, „1.–4. Dez“, „Montag, 7. Dezember“, „2026-12-01“ …).</div>
+  const [, am] = A.month.split('-').map(Number);
+  const sec = (id, icon, title, sub, body) => `<details class="adm" data-sec="${id}" ${S.adminOpen.has(id)?'open':''}><summary><span class="ai">${icon}</span><span class="at"><b>${title}</b><span>${sub}</span></span></summary><div class="body">${body}</div></details>`;
+
+  // 1 Termine freigeben
+  h += sec('freigabe', '🗓️', 'Termine freigeben', existing ? `${monthLabel(A.month)}: ${existing.days.length} Tage freigegeben` : `Neue Tage aus der E-Mail übernehmen`, `
+    <div class="small muted" style="margin-bottom:14px">E-Mail-Text einfügen – Daten werden in fast jedem Format erkannt („1./2./3.“, „1.12.“, „1.–4. Dez“, „Montag, 7. Dezember“, „2026-12-01“ …).</div>
     <label class="field"><span>Monat</span><input type="month" id="admMonth" value="${A.month}"></label>
     <label class="field"><span>Text aus der E-Mail</span><textarea id="admText" placeholder="folgende Dezember-Termine sind frei:&#10;* 1./2./3./4.&#10;* 7./9./10./11.">${esc(A.text)}</textarea></label>
     <label class="check" style="margin-bottom:14px"><input type="checkbox" id="admWeekends" ${A.weekends?'checked':''}> Wochenenden hinzufügen (${CFG.weekendWindow})</label>
     <button class="btn block" data-action="parse">Daten erkennen</button>
     ${A.parsedInfo ? `<div class="small muted" style="margin-top:10px">${A.parsedInfo}</div>`:''}
-    <hr class="sep"><div class="row between" style="margin-bottom:10px"><span class="small muted">Vorschau ${monthLabel(A.month)} – zum Korrigieren antippen</span><span class="pill ok plain">${A.days.size} Tage</span></div>
+    <div class="subhead" style="margin-top:20px">Vorschau ${monthLabel(A.month)} · ${A.days.size} Tage</div>
+    <div class="small muted" style="margin:-4px 0 10px">Zum Korrigieren antippen.</div>
     ${calendar(A.month, (s,d)=>`<button class="day open ${isWeekend(s)?'we':''} ${A.days.has(s)?'sel':''}" data-action="adm-toggle" data-day="${s}"><span class="num">${d}</span><span class="meta">${DOW_SHORT[dow(s)]}</span></button>`)}
     ${PUSH_ADMIN() ? `<label class="check" style="margin-top:14px"><input type="checkbox" id="admNotify" ${(A.notify ?? !existing)?'checked':''}> Team benachrichtigen („Neue Termine für ${MONTH_NAMES[am-1]}“)</label>` : ''}
-    <label class="field" style="margin-top:14px"><span>Ziel: Einsätze pro Person im Monat</span><input type="number" id="admTarget" min="1" max="10" value="${A.target}"></label>
-    <div class="row"><button class="btn primary grow" data-action="adm-save" ${A.days.size?'':'disabled'}>${existing?'Aktualisieren':'Freigeben'}</button>
-    ${existing?`<button class="btn danger" data-action="adm-delete">Monat löschen</button>`:''}</div>
-  </div>`;
-  h += planCard();
-  // ── Team
-  h += `<div class="card"><b style="font-size:16px">Team</b><div class="small muted" style="margin:2px 0 12px">Inaktive bleiben in der Statistik, bekommen aber keine Termine.</div>
-    ${S.data.members.map((m,i)=>`<div class="row between" style="padding:8px 0;border-bottom:1px solid var(--line)"><span style="font-weight:550;${m.active===false?'opacity:.5':''}">${esc(m.name)}</span>
+    <div class="row" style="margin-top:14px"><button class="btn primary grow" data-action="adm-save" ${A.days.size?'':'disabled'}>${existing?'Aktualisieren':'Freigeben'}</button>
+    ${existing?`<button class="btn danger" data-action="adm-delete">Monat löschen</button>`:''}</div>`);
+
+  // 2 Planung
+  h += plannerSection(sec);
+
+  // 3 Team
+  const act = activeMembers().length;
+  h += sec('team', '👥', 'Team', `${act} aktiv${S.data.members.length>act?` · ${S.data.members.length-act} inaktiv`:''}`, `
+    <div class="small muted" style="margin-bottom:6px">Inaktive bleiben in der Statistik, bekommen aber keine Termine.</div>
+    ${S.data.members.map((m,i)=>`<div class="row between" style="padding:9px 0;border-bottom:1px solid var(--line)"><span style="font-weight:550;${m.active===false?'opacity:.5':''}">${esc(m.name)}</span>
       <label class="check small"><input type="checkbox" data-action="member-active" data-i="${i}" ${m.active!==false?'checked':''}> aktiv</label></div>`).join('')}
-    <div class="row" style="margin-top:12px"><input type="text" id="newMember" placeholder="Neuer Name"><button class="btn" data-action="add-member">Hinzufügen</button></div></div>`;
-  h += lastCleanedCard();
-  // ── Bereiche
-  h += `<div class="card"><b style="font-size:16px">Wandbereiche &amp; Putz-Intervalle</b><div class="small muted" style="margin:2px 0 12px">Tage bis „Dringend“. Sommer = ${CFG.summerMonths.map(m=>MONTH_NAMES[m-1].slice(0,3)).join(', ')}.</div>
+    <div class="row" style="margin-top:12px"><input type="text" id="newMember" placeholder="Neuer Name"><button class="btn" data-action="add-member">Hinzufügen</button></div>`);
+
+  // 4 Zuletzt gesaugt
+  h += sec('aktiv', '⏱️', 'Zuletzt gesaugt', 'Wer war wie lange nicht dran', lastCleanedBody());
+
+  // 5 Bereiche
+  h += sec('bereiche', '🧗', 'Wandbereiche & Intervalle', `${S.data.sectors.length} Bereiche`, `
+    <div class="small muted" style="margin-bottom:12px">Tage bis „Dringend“. Sommer = ${CFG.summerMonths.map(m=>MONTH_NAMES[m-1].slice(0,3)).join(', ')}.</div>
     <div class="tablelike"><div class="tr th"><span>Bereich</span><span>Sommer</span><span>Winter</span><span></span></div>
-    ${S.data.sectors.map((s,i)=>`<div class="tr"><input type="text" data-sec="${i}" data-f="id" value="${esc(s.id)}"><input type="number" data-sec="${i}" data-f="interval_summer" value="${s.interval_summer}"><input type="number" data-sec="${i}" data-f="interval_winter" value="${s.interval_winter}"><button class="iconbtn" data-action="del-sector" data-i="${i}" aria-label="Entfernen">×</button></div>`).join('')}</div>
-    <div class="row"><button class="btn" data-action="add-sector">+ Bereich</button><button class="btn primary grow" data-action="save-sectors">Speichern</button></div></div>`;
-  // ── Sonstiges
-  h += `<div class="card"><b style="font-size:16px">Sonstiges</b>
-    <div class="row" style="margin-top:12px"><input type="password" id="newPin" inputmode="numeric" placeholder="Neue PIN"><button class="btn" data-action="set-pin">PIN ändern</button></div>
-    <div class="row" style="margin-top:10px"><button class="btn grow" data-action="export">Protokoll als CSV</button><button class="btn ghost" data-action="lock">Sperren</button></div>
-    ${DEMO?`<button class="btn ghost danger block" style="margin-top:8px" data-action="reset-demo">Demo-Daten zurücksetzen</button>`:''}</div>`;
-  h += `<div class="tiny muted" style="text-align:center;margin-top:18px">Version ${APP_VERSION}</div>`;
+    ${S.data.sectors.map((x,i)=>`<div class="tr"><input type="text" data-sec="${i}" data-f="id" value="${esc(x.id)}"><input type="number" data-sec="${i}" data-f="interval_summer" value="${x.interval_summer}"><input type="number" data-sec="${i}" data-f="interval_winter" value="${x.interval_winter}"><button class="iconbtn" data-action="del-sector" data-i="${i}" aria-label="Entfernen">×</button></div>`).join('')}</div>
+    <div class="row"><button class="btn" data-action="add-sector">+ Bereich</button><button class="btn primary grow" data-action="save-sectors">Speichern</button></div>`);
+
+  // 6 Backup
+  h += sec('backup', '💾', 'Backup, Export & Import', `${S.data.sessions.length} Einsätze · ${S.data.months.length} Monate`, backupBody());
+
+  // 7 Sicherheit
+  h += sec('sicherheit', '🔐', 'PIN & Sperren', 'Orga-PIN ändern, Bereich sperren', `
+    <label class="field"><span>Neue PIN (mind. 4 Zeichen)</span><div class="row"><input type="password" id="newPin" inputmode="numeric" placeholder="Neue PIN"><button class="btn" data-action="set-pin">Ändern</button></div></label>
+    <button class="btn block" data-action="lock">Orga-Bereich sperren</button>
+    ${DEMO?`<button class="btn ghost danger block" style="margin-top:8px" data-action="reset-demo">Demo-Daten zurücksetzen</button>`:''}`);
+
+  h += `<div class="tiny muted" style="text-align:center;margin-top:22px">Version ${APP_VERSION}</div>`;
   return h;
 }
 
@@ -1069,6 +1193,16 @@ document.addEventListener('click', async e => {
       await guard(()=>S.store.adminSaveSectors(S.pin, list), 'Bereiche gespeichert'); await reload(); break; }
     case 'set-pin': { const n = $('#newPin').value.trim(); if (n.length<4) return toast('Mindestens 4 Zeichen'); await guard(()=>S.store.adminSetPin(S.pin, n), 'PIN geändert'); S.pin=n; sessionStorage.setItem('saugerteam-pin', n); break; }
     case 'export': exportCSV(); break;
+    case 'export-json': exportJSON(); break;
+    case 'plan-month': S.planMonth = el.dataset.k; render(); break;
+    case 'plan-person': { const d = el.dataset.day, n = el.dataset.name; const ov = draftOf(S.planMonth);
+      const cur = ov[d] && ov[d].include ? ov[d].people.slice() : (computePlan(S.planMonth).sessions.find(x=>x.day===d)?.people || []).slice();
+      const i = cur.indexOf(n); i >= 0 ? cur.splice(i,1) : cur.push(n);
+      ov[d] = { include:true, people:cur }; await saveDraft(S.planMonth, ov); break; }
+    case 'plan-reset': { const ov = draftOf(S.planMonth); delete ov[el.dataset.day]; await saveDraft(S.planMonth, ov); break; }
+    case 'plan-reset-all': if (confirm('Alle manuellen Änderungen für diesen Monat zurücksetzen?')) await saveDraft(S.planMonth, {}); break;
+    case 'import-cancel': S.importData = null; render(); break;
+    case 'import-run': await runImport(); break;
     case 'reset-demo': if (confirm('Demo-Daten zurücksetzen?')) { await S.store.resetDemo(); S.admin.days=null; await reload(); } break;
     case 'retry': S.error=null; await reload(); break;
   }
@@ -1086,11 +1220,26 @@ document.addEventListener('change', async e => {
   if (t.id === 'admTarget') S.admin.target = +t.value || 2;
   if (t.id === 'admNotify') S.admin.notify = t.checked;
   if (t.id === 'admNotifyAssigned') S.admin.notifyAssigned = t.checked;
+  if (t.dataset.planDay) { const d = t.dataset.planDay; const ov = draftOf(S.planMonth);
+    if (t.checked){ const p = computePlan(S.planMonth); const av = availMap(S.planMonth)[d] || [];
+      const pick = (ov[d] && ov[d].people && ov[d].people.length ? ov[d].people : av.slice().sort((a,b)=>(p.load[a]||0)-(p.load[b]||0)).slice(0,2));
+      ov[d] = { include:true, people:pick }; }
+    else ov[d] = { include:false };
+    await saveDraft(S.planMonth, ov); }
+  if (t.id === 'planTarget') { const mo = getMonth(S.planMonth); const v = Math.max(1, +t.value || 2);
+    await guard(()=>S.store.adminSaveMonth(S.pin, mo.month, mo.days, v), `Ziel: ${v}× pro Person`); if (S.admin.month === mo.month) S.admin.target = v; await reload(); }
+  if (t.id === 'importFile' && t.files[0]) await readImport(t.files[0]);
+  if (t.name === 'impMode' && S.importData) { S.importData.mode = t.value; render(); }
   if (t.dataset.push) { const P = S.push; const k = t.dataset.push; P.prefs[k] = t.checked;
     try { await pushSave(); toast(t.checked ? 'Eingeschaltet' : 'Ausgeschaltet'); } catch(err){ P.prefs[k] = !t.checked; toast(err.message); render(); } }
   if (t.dataset.action === 'member-active') { const list = S.data.members.map((m,i)=>({name:m.name, active: i===+t.dataset.i ? t.checked : m.active!==false}));
     await guard(()=>S.store.adminSaveMembers(S.pin, list)); await reload(); }
 });
+document.addEventListener('toggle', e => {
+  const d = e.target; if (!d.matches || !d.matches('details.adm')) return;
+  d.open ? S.adminOpen.add(d.dataset.sec) : S.adminOpen.delete(d.dataset.sec);
+  try { sessionStorage.setItem('saugerteam-open', JSON.stringify([...S.adminOpen])); } catch {}
+}, true);
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'logNote') S.log.note = t.value;
@@ -1115,6 +1264,70 @@ function doParse(keepMonth){
   const wd = r.days.filter(d=>!isWeekend(d)).length;
   A.parsedInfo = `${r.days.length} Tag(e) aus dem Text erkannt${r.ignored?` · ${r.ignored} Angabe(n) außerhalb von ${MONTH_NAMES[m-1]} ignoriert`:''}. Bitte kurz in der Vorschau prüfen.`;
   render();
+}
+function draftOf(k){ const mo = getMonth(k); return JSON.parse(JSON.stringify((mo && mo.draft && mo.draft.days) || {})); }
+async function saveDraft(k, days){
+  const mo = getMonth(k); if (!mo) return;
+  mo.draft = Object.keys(days).length ? { days } : null; render();
+  await guard(()=>S.store.adminSaveDraft(S.pin, k, mo.draft));
+}
+const BACKUP_KEYS = ['members','sectors','months','availability','notes','sessions'];
+function download(name, text, type){
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+}
+function exportJSON(){
+  const data = {}; for (const k of BACKUP_KEYS) data[k] = S.data[k];
+  data.sessions = data.sessions.map(({id, ...rest}) => rest);
+  download(`saugerteam-backup-${todayYmd()}.json`, JSON.stringify({ app:'saugerteam', version:1, exportedAt:new Date().toISOString(), data }, null, 1), 'application/json');
+  toast('Backup heruntergeladen');
+}
+function parseCSV(text){
+  text = text.replace(/^﻿/, '');
+  const first = text.split(/\r?\n/)[0] || ''; const sep = (first.match(/;/g)||[]).length >= (first.match(/,/g)||[]).length ? ';' : ',';
+  const rows = []; let row = [], f = '', q = false;
+  for (let i=0; i<text.length; i++){ const c = text[i];
+    if (q){ if (c === '"'){ if (text[i+1] === '"'){ f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true; else if (c === sep){ row.push(f); f=''; } else if (c === '\n' || c === '\r'){ if (c==='\r' && text[i+1]==='\n') i++; row.push(f); rows.push(row); row=[]; f=''; }
+    else f += c; }
+  if (f || row.length){ row.push(f); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+function csvToSessions(text){
+  const rows = parseCSV(text); if (rows.length < 2) throw new Error('Keine Daten in der CSV gefunden');
+  const H = rows[0].map(h => h.trim()); const low = H.map(h => h.toLowerCase());
+  const iD = low.findIndex(h => h.startsWith('datum')), i1 = low.findIndex(h => h.replace(/\s/g,'') === 'person1'), i2 = low.findIndex(h => h.replace(/\s/g,'') === 'person2'), iN = low.findIndex(h => h.startsWith('notiz'));
+  if (iD < 0 || i1 < 0) throw new Error('Spalten „Datum“ und „Person 1“ nicht gefunden');
+  const secCols = H.map((h,i)=>[h,i]).filter(([h,i]) => i !== iD && i !== i1 && i !== i2 && i !== iN && /^\d+\s*-\s*\d+$|^\d+$/.test(h));
+  const truthy = v => /^(x|✓|✔|true|wahr|ja|1|yes)$/i.test(String(v||'').trim());
+  const toYmd = v => { v = String(v||'').trim(); let m;
+    if ((m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return ymd(+m[1],+m[2],+m[3]);
+    if ((m = v.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})/))) return ymd(m[3].length===2?2000+ +m[3]:+m[3], +m[2], +m[1]);
+    return null; };
+  return rows.slice(1).map(r => ({ day:toYmd(r[iD]), person1:(r[i1]||'').trim(), person2:i2>=0?(r[i2]||'').trim():'',
+    sectors:secCols.filter(([,i])=>truthy(r[i])).map(([h])=>h.replace(/\s/g,'')), note:iN>=0?(r[iN]||'').trim():'' })).filter(x => x.day && x.person1);
+}
+async function readImport(file){
+  try {
+    const text = await file.text(); const isJson = /\.json$/i.test(file.name) || /^\s*[\[{]/.test(text);
+    if (isJson){
+      const j = JSON.parse(text); const data = j.data || j;
+      if (!BACKUP_KEYS.some(k => Array.isArray(data[k]))) throw new Error('Das ist kein Saugerteam-Backup');
+      S.importData = { kind:'json', name:file.name, exportedAt:j.exportedAt, data, mode:'merge' };
+    } else {
+      const sessions = csvToSessions(text);
+      const exists = x => S.data.sessions.some(y => y.day===x.day && y.person1===x.person1 && (y.person2||'')===(x.person2||''));
+      S.importData = { kind:'csv', name:file.name, data:{ sessions }, mode:'merge', newCount: sessions.filter(x=>!exists(x)).length };
+    }
+  } catch(e){ S.importData = null; toast('Datei nicht lesbar: ' + e.message); }
+  S.adminOpen.add('backup'); render();
+}
+async function runImport(){
+  const I = S.importData; if (!I) return;
+  if (I.mode === 'replace' && !confirm('Wirklich ALLE aktuellen Daten löschen und durch das Backup ersetzen?\n\nTipp: Vorher ein aktuelles Backup herunterladen.')) return;
+  try { const r = await S.store.adminImport(S.pin, I.data, I.mode); S.importData = null;
+    toast(I.mode === 'replace' ? 'Backup wiederhergestellt' : `Import fertig${r && r.sessions!=null ? ` · ${r.sessions} neue Einsätze` : ''}`); }
+  catch(e){ toast('Import fehlgeschlagen: ' + e.message); }
+  await reload();
 }
 function exportCSV(){
   const secs = S.data.sectors.map(s=>s.id);
